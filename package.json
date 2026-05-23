@@ -1,6 +1,6 @@
 {
-    "name": "@hiura/libsignal",
-    "version": "1.0.0",
+    "name": "hiura-libsignal",
+    "version": "1.0.1",
     "description": "Signal Protocol implementation for Hiura Baileys WhatsApp API — by Nimzz",
     "main": "index.js",
     "exports": {
@@ -8,7 +8,8 @@
             "require": "./index.js",
             "import": "./esm/index.mjs",
             "default": "./index.js"
-        }
+        },
+        "./src/*": "./src/*"
     },
     "keywords": [
         "signal",
