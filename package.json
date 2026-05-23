@@ -1,16 +1,8 @@
 {
     "name": "hiura-libsignal",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "Signal Protocol implementation for Hiura Baileys WhatsApp API — by Nimzz",
     "main": "index.js",
-    "exports": {
-        ".": {
-            "require": "./index.js",
-            "import": "./esm/index.mjs",
-            "default": "./index.js"
-        },
-        "./src/*": "./src/*"
-    },
     "keywords": [
         "signal",
         "whispersystems",
@@ -32,11 +24,12 @@
     "files": [
         "index.js",
         "esm/",
-        "src/*",
+        "src/",
         "README.md"
     ],
     "dependencies": {
         "curve25519-js": "^0.0.4",
+        "libsignal": "npm:hiura-libsignal@^1.0.2",
         "protobufjs": "6.8.8"
     },
     "engines": {
