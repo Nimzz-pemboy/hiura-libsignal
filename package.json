@@ -1,6 +1,6 @@
 {
     "name": "hiura-libsignal",
-    "version": "1.0.2",
+    "version": "1.0.4",
     "description": "Signal Protocol implementation for Hiura Baileys WhatsApp API — by Nimzz",
     "main": "index.js",
     "keywords": [

@@ -66,19 +66,27 @@ class SessionCipher {
         assertBuffer(data);
         const ourIdentityKey = await this.storage.getOurIdentity();
         return await this.queueJob(async () => {
-            const record = await this.getRecord();
+            let record = await this.getRecord();
             if (!record) {
-                throw new errors.SessionError("No sessions");
+                record = new SessionRecord();
             }
-            const session = record.getOpenSession();
+            let session = record.getOpenSession();
             if (!session) {
-                throw new errors.SessionError("No open session");
+                // No open session — create one by initiating outgoing session
+                const builder = new SessionBuilder(this.storage, this.addr);
+                session = await builder.initOutgoing(record);
+                if (!session) {
+                    throw new errors.SessionError("Failed to create session — pre-key bundle required");
+                }
             }
             const remoteIdentityKey = session.indexInfo.remoteIdentityKey;
             if (!await this.storage.isTrustedIdentity(this.addr.id, remoteIdentityKey)) {
                 throw new errors.UntrustedIdentityKeyError(this.addr.id, remoteIdentityKey);
             }
             const chain = session.getChain(session.currentRatchet.ephemeralKeyPair.pubKey);
+            if (!chain) {
+                throw new errors.SessionError("No chain found for encryption");
+            }
             if (chain.chainType === ChainType.RECEIVING) {
                 throw new Error("Tried to encrypt on a receiving chain");
             }
@@ -135,8 +143,6 @@ class SessionCipher {
     }
 
     async decryptWithSessions(data, sessions) {
-        // Iterate through the sessions, attempting to decrypt using each one.
-        // Stop and return the result if we get a valid result.
         if (!sessions.length) {
             throw new errors.SessionError("No sessions available");
         }   
@@ -170,11 +176,6 @@ class SessionCipher {
                 throw new errors.UntrustedIdentityKeyError(this.addr.id, remoteIdentityKey);
             }   
             if (record.isClosed(result.session)) {
-                // It's possible for this to happen when processing a backlog of messages.
-                // The message was, hopefully, just sent back in a time when this session
-                // was the most current.  Simply make a note of it and continue.  If our
-                // actual open session is for reason invalid, that must be handled via
-                // a full SessionError response.
                 //console.warn("Decrypted message with closed session.");
             }
             await this.storeRecord(record);
@@ -185,7 +186,7 @@ class SessionCipher {
     async decryptPreKeyWhisperMessage(data) {
         assertBuffer(data);
         const versions = this._decodeTupleByte(data[0]);
-        if (versions[1] > 3 || versions[0] < 3) {  // min version > 3 or max version < 3
+        if (versions[1] > 3 || versions[0] < 3) {
             throw new Error("Incompatible version number on PreKeyWhisperMessage");
         }
         return await this.queueJob(async () => {
@@ -215,20 +216,21 @@ class SessionCipher {
             throw new TypeError("session required");
         }
         const versions = this._decodeTupleByte(messageBuffer[0]);
-        if (versions[1] > 3 || versions[0] < 3) {  // min version > 3 or max version < 3
+        if (versions[1] > 3 || versions[0] < 3) {
             throw new Error("Incompatible version number on WhisperMessage");
         }
         const messageProto = messageBuffer.slice(1, -8);
         const message = protobufs.WhisperMessage.decode(messageProto);
         this.maybeStepRatchet(session, message.ephemeralKey, message.previousCounter);
         const chain = session.getChain(message.ephemeralKey);
+        if (!chain) {
+            throw new errors.SessionError("No chain found for decryption");
+        }
         if (chain.chainType === ChainType.SENDING) {
             throw new Error("Tried to decrypt on a sending chain");
         }
         this.fillMessageKeys(chain, message.counter);
         if (!chain.messageKeys.hasOwnProperty(message.counter)) {
-            // Most likely the message was already decrypted and we are trying to process
-            // twice.  This can happen if the user restarts before the server gets an ACK.
             throw new errors.MessageCounterError('Key used already or never filled');
         }
         const messageKey = chain.messageKeys[message.counter];
@@ -241,8 +243,6 @@ class SessionCipher {
         macInput.set(ourIdentityKey.pubKey, 33);
         macInput[33 * 2] = this._encodeTupleByte(VERSION, VERSION);
         macInput.set(messageProto, (33 * 2) + 1);
-        // This is where we most likely fail if the session is not a match.
-        // Don't misinterpret this as corruption.
         crypto.verifyMAC(macInput, keys[1], messageBuffer.slice(-8), 8);
         const plaintext = crypto.decrypt(keys[0], message.ciphertext, keys[2].slice(0, 16));
         delete session.pendingPreKey;
@@ -274,10 +274,9 @@ class SessionCipher {
         let previousRatchet = session.getChain(ratchet.lastRemoteEphemeralKey);
         if (previousRatchet) {
             this.fillMessageKeys(previousRatchet, previousCounter);
-            delete previousRatchet.chainKey.key;  // Close
+            delete previousRatchet.chainKey.key;
         }
         this.calculateRatchet(session, remoteKey, false);
-        // Now swap the ephemeral key and calculate the new sending chain
         const prevCounter = session.getChain(ratchet.ephemeralKeyPair.pubKey);
         if (prevCounter) {
             ratchet.previousCounter = prevCounter.chainKey.counter;
@@ -292,7 +291,7 @@ class SessionCipher {
         let ratchet = session.currentRatchet;
         const sharedSecret = curve.calculateAgreement(remoteKey, ratchet.ephemeralKeyPair.privKey);
         const masterKey = crypto.deriveSecrets(sharedSecret, ratchet.rootKey,
-                                               Buffer.from("WhisperRatchet"), /*chunks*/ 2);
+                                               Buffer.from("WhisperRatchet"), 2);
         const chainKey = sending ? ratchet.ephemeralKeyPair.pubKey : remoteKey;
         session.addChain(chainKey, {
             messageKeys: {},
